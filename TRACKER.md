@@ -312,14 +312,19 @@ Its worktree (`~/Projects/floci-gcp-local`) was removed on 2026-10-16; the branc
 
 ## Known, not fixed yet
 
-- 2026-10-28: an unnamed `STRUCT(...)` value written to a `STRUCT<b ...>` column (`INSERT ... VALUES (STRUCT(['x']))`, `UPDATE ... SET s = STRUCT(...)`) fails on floci with DuckDB's `STRUCT to STRUCT cast must have at least one matching member`; BigQuery assigns the fields by position (checked live 2026-10-28, `dml-null-element-2026-10-28.txt`). Found while writing #431's test, which names the field instead. No issue opened yet.
-- A MERGE source written `USING UNNEST(...) AS u` (aliased): BigQuery resolves bare struct fields (`v`, `id`) to it (`merge-unnest-alias.json`); floci renders it as one STRUCT column `"_unnest_u"("u")`, and qualifying `"u".id` hits a DuckDB internal binder error, so #349 leaves it unqualified as on main. Not reported yet.
-- Found while fixing #371 and #380 (2026-10-13), not reported yet:
-  - `ARRAY_TO_STRING(arr, sep, null_text)` (three arguments) fails with a DuckDB binder error.
-  - BigQuery renames a repeated named result column (`SELECT x, * FROM (SELECT 3 AS x)` gives `x`, `x_1`); floci fails with the duplicate column error.
-  - BigQuery rejects an anonymous column in `CREATE TABLE ... AS SELECT` / `CREATE VIEW` ("columns must be named"); floci accepts it.
-  - (Reported 2026-10-18 as #431, queue row 19.) BigQuery rejects a NULL array element written by `INSERT ... VALUES` / `INSERT ... SELECT`; the #371 fix covers query results and CTAS only.
-- A typed array literal, `SELECT ARRAY<INT64>[4, 5]`, fails to parse on floci (main and #432), noted by avison9 on #432 (2026-10-20). BigQuery returns `a = [4, 5]` (`a432-typed-array-literal.json`, 2026-10-20). Covered on `main` since #475 (2026-10-24, "typed arrays"): its tests use `ARRAY<INT64>[NULL]` and `ARRAY<INT64>[]`; not re-run with `[4, 5]` myself.
-- PARSE_* with a format read from a column: DuckDB requires a constant strptime format and there is no per-row split for parsing. Literal and parameter formats work.
-- PARSE_* with elements DuckDB lacks (`%e`, `%k`, `%Q`, ...): only the composites are expanded for parsing.
-- FORMAT_TIMESTAMP's time zone argument is ignored (pre-existing); `%z`/`%Ez` print the UTC offset.
+Re-checked 2026-12-27 against `main` @ 567f8a0 and live BigQuery (`known-bugs-1227.txt`, `known-bugs-floci.txt`).
+
+Still real, no issue yet:
+
+- An unnamed `STRUCT(...)` written to a STRUCT column: `INSERT ... VALUES (STRUCT(['x']))` and `UPDATE ... SET s = STRUCT(2)` fail on floci with DuckDB's `STRUCT to STRUCT cast must have at least one matching member`; BigQuery assigns the fields by position (`x`, `2`).
+- `MERGE t USING UNNEST([...]) AS u ON t.id = u.id ...` fails on floci with `Unrecognized name: u`; BigQuery merges (`b,c`). (Correction to the 2026-10 note: a bare `id` there is ambiguous on BigQuery too, and floci also refuses it.)
+- `ARRAY_TO_STRING(arr, sep, null_text)` (three arguments) fails with DuckDB's macro binder error; BigQuery returns `a,N,c`.
+- `CREATE TABLE ... AS SELECT 1 + 1`: BigQuery refuses (`CREATE TABLE columns must be named, but column 1 has no name`); floci creates a column `f0_`. More permissive only.
+- `PARSE_DATE('%Y-%m-%e', ...)` (an element DuckDB lacks, `%e`): floci fails with DuckDB's strptime error; BigQuery parses it. Not in the docs.
+
+Documented deviations (in docs/services/bigquery.md, so no issue needed unless we want to fix them):
+
+- PARSE_* with a format read from a column (DuckDB's `strptime` needs a constant format).
+- FORMAT_TIMESTAMP ignores its time zone argument (`%H %z` gives `12 +0000` where BigQuery gives `09 -0300` for America/Sao_Paulo).
+
+Fixed, removed from this list: the NULL array element in DML (#431, fixed by #541); the repeated output name `x`, `x_1` (gafiatulin's #630); the typed array literal `ARRAY<INT64>[4, 5]` (#475).
